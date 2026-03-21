@@ -9,7 +9,7 @@ import numpy as np
 
 class Policy(nn.Module):
     def __init__(self,state_dim,action_dim):
-        super(self).__init__()
+        super().__init__()
         #策略网络
         self.actor = nn.Sequential(
             nn.Linear(state_dim,64),
@@ -37,11 +37,12 @@ class Policy(nn.Module):
 
 class PPO:
     def __init__(self,state_dim,action_dim,lr=3e-4,gamma=0.9,eps_clip=0.2,K_epochs=4):
-        self.policy = Policy(state_dim,action_dim)
-        self.optimizer = optim.Adam(self.policy.parameters(),lr=lr)
         self.gamma = gamma
         self.eps_clip = eps_clip
         self.K_epochs = K_epochs
+        self.policy = Policy(state_dim,action_dim)
+        self.optimizer = optim.Adam(self.policy.parameters(),lr=lr)
+        
         self.MseLoss = nn.MSELoss() #用于计算价值函数的损失
 
     def select_action(self,state):
@@ -51,7 +52,7 @@ class PPO:
         #采样这个状态下输出的动作
         action = dict.sample()
         logprob = dict.log_prob(action) #计算log概率 后续用于计算策略梯度
-        return action.item(),logprob.detach().item()
+        return action.item(),logprob.detach()
     
     def update(self,memory):
         #将数据全部转换成tensor
@@ -59,10 +60,10 @@ class PPO:
         old_actions = torch.LongTensor(np.array(memory['actions']))
         old_logprobs = torch.stack(memory['logprobs']).detach() 
         old_rewards = torch.FloatTensor(np.array(memory['rewards']))
-        old_is_terminals = torch.FloatTensor(np.array(memory['is_terminals']).astype(np.int))
 
         advantages = []
-        for reward,is_terminal in zip(reversed(old_rewards),reversed(old_is_terminals)):
+        discounted_reward = 0 #未初始化会崩溃
+        for reward,is_terminal in zip(reversed(old_rewards),reversed(memory['is_terminals'])):
             if is_terminal: discounted_reward = 0
             discounted_reward = reward + self.gamma*discounted_reward
             advantages.insert(0,discounted_reward) #插入到列表开头
@@ -75,7 +76,7 @@ class PPO:
             dict = Categorical(action_probs)
             new_action = dict.sample()
             new_logprobs = dict.log_prob(old_actions) #新动作分布下采样老动作的概率
-            #还有一步计算entropy的 不知道怎么写
+            entropy = dict.entropy() #计算动作分布熵
 
             #开始构建损失函数
             #完善优势函数
@@ -87,7 +88,7 @@ class PPO:
 
             loss = -torch.min(surr1,surr2).mean() + \
                     0.5*self.MseLoss(state_values,old_rewards.unsqueeze(1)) - \
-                    0.01*dict.entropy().mean()
+                    0.01*entropy.mean()
             
             self.optimizer.zero_grad()
             loss.backward()
@@ -95,7 +96,7 @@ class PPO:
             
 
 
-if __name__=='main':
+if __name__=='__main__':
     env = gym.make('CartPole-v1')
     ppo = PPO(state_dim=4,action_dim=2)
 
@@ -119,7 +120,7 @@ if __name__=='main':
 
             state = next_state
             ep_reward += reward #回合奖励直接累加 其实可以优化 不固定
-
+            if done or truncated:break
         ppo.update(memory)
 
         if episode%20==0:
